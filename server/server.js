@@ -11,8 +11,7 @@ app.use(express.json({ limit: "32kb" }));
 app.get("/", (req, res) => {
   res.json({
     projeto: "Project Echo",
-    status: "online",
-    mensagem: "Servidor funcionando!"
+    status: "online"
   });
 });
 
@@ -30,11 +29,25 @@ app.post("/chat", async (req, res) => {
   }
 
   const incoming = req.body?.messages;
+  const character = req.body?.character || {};
 
   if (!Array.isArray(incoming) || incoming.length === 0 || incoming.length > 12) {
     return res.status(400).json({
       error: "Envie entre 1 e 12 mensagens."
     });
+  }
+
+  const fields = ["name", "description", "personality", "background"];
+
+  for (const field of fields) {
+    if (
+      character[field] !== undefined &&
+      (typeof character[field] !== "string" || character[field].length > 2000)
+    ) {
+      return res.status(400).json({
+        error: "Dados do personagem inválidos."
+      });
+    }
   }
 
   const messages = [];
@@ -64,6 +77,19 @@ app.post("/chat", async (req, res) => {
     });
   }
 
+  const systemPrompt = [
+    "Você é um personagem de conversa do Project Echo.",
+    "Interprete o personagem usando as informações abaixo.",
+    "Não invente detalhes que contradigam esse perfil.",
+    "Em roleplay, nunca controle o personagem do usuário.",
+    "Não invente falas, ações, pensamentos ou sentimentos do usuário.",
+    "Mantenha a continuidade da conversa.",
+    character.name ? "Nome: " + character.name : "",
+    character.description ? "Descrição: " + character.description : "",
+    character.personality ? "Personalidade: " + character.personality : "",
+    character.background ? "História: " + character.background : ""
+  ].filter(Boolean).join("\n\n");
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45000);
 
@@ -73,17 +99,14 @@ app.post("/chat", async (req, res) => {
       {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${apiKey}`,
+          "Authorization": "Bearer " + apiKey,
           "Content-Type": "application/json",
           "X-OpenRouter-Title": "Project Echo"
         },
         body: JSON.stringify({
           model: process.env.OPENROUTER_MODEL || "openrouter/free",
           messages: [
-            {
-              role: "system",
-              content: "Você é a IA de personagens do Project Echo. Em roleplay, nunca invente falas, ações, pensamentos ou sentimentos do personagem do usuário. Respeite a personalidade e o contexto fornecidos."
-            },
+            { role: "system", content: systemPrompt },
             ...messages
           ],
           temperature: 0.8,
@@ -95,7 +118,7 @@ app.post("/chat", async (req, res) => {
 
     const data = await response.json().catch(() => ({}));
 
-    if (!response.ok || data.error) {
+    if (!response.ok || data.error || data.choices?.[0]?.error) {
       console.error("Erro OpenRouter:", response.status, data.error);
 
       return res.status(response.status === 429 ? 429 : 502).json({
@@ -135,4 +158,3 @@ app.post("/chat", async (req, res) => {
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Project Echo rodando na porta ${PORT}`);
 });
-            
