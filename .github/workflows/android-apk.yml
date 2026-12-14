@@ -1,0 +1,61 @@
+
+name: Project Echo Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - android-apk-alpha
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Preparar interface
+        run: |
+          mkdir -p www
+          cp "index (1).html" www/index.html
+          cp style.css www/style.css
+          cp script.js www/script.js
+
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+
+      - name: Criar projeto Android
+        run: npx cap add android
+
+      - name: Sincronizar aplicativo
+        run: npx cap sync android
+
+      - name: Compilar APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Project-Echo-Alpha-0.1
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          
