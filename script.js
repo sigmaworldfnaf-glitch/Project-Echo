@@ -201,15 +201,74 @@ const screens = {
       msgs.push({ me: true, text, at: Date.now() });
       $('#text').value = '';
       save(); draw(true);
-      // Resposta fictícia: troque este bloco pela chamada ao seu backend no futuro
-      setTimeout(() => {
-        if (db.chats[id] !== msgs) return; // conversa apagada ou reiniciada
-        const fake = ['Me conta mais sobre isso.', 'Interessante… e o que aconteceu depois?', '*inclina a cabeça* Continue, estou ouvindo.'];
-        msgs.push({ me: false, text: fake[msgs.length % fake.length], at: Date.now() });
-        save();
-        if (location.hash === `#chat/${id}`) draw();
-      }, 900);
-    };
+      
+$('#send').onsubmit = async e => {
+  e.preventDefault();
+
+  const input = $('#text');
+  const button = $('#send button');
+  const message = input.value.trim();
+
+  if (!message || button.disabled) return;
+
+  msgs.push({ me: true, text: message, at: Date.now() });
+  input.value = '';
+  button.disabled = true;
+  save();
+  draw(true);
+
+  try {
+    const history = msgs.slice(-12).map(m => ({
+      role: m.me ? 'user' : 'assistant',
+      content: m.text
+    }));
+
+    const response = await fetch(
+      'https://project-echo-xp36.onrender.com/chat',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          character: {
+            name: b.name || '',
+            description: b.description || '',
+            personality: b.personality || '',
+            background: b.background || ''
+          },
+          messages: history
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || 'Erro ao conversar com a IA.');
+    }
+
+    if (db.chats[id] !== msgs) return;
+
+    msgs.push({
+      me: false,
+      text: data.reply,
+      at: Date.now()
+    });
+
+    save();
+
+  } catch (error) {
+    toast(error.message || 'Não foi possível conectar à IA.');
+  } finally {
+    button.disabled = false;
+
+    if (db.chats[id] === msgs && location.hash === `#chat/${id}`) {
+      draw();
+    }
+  }
+};
+      
   },
 
   settings() {
