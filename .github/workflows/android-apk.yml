@@ -23,12 +23,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
+          
       - name: Configurar Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: npm
 
       - name: Preparar interface
         run: |
