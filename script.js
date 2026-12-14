@@ -194,86 +194,67 @@ const screens = {
     $('#reset').onclick = () => {
       if (confirm('Reiniciar esta conversa?')) { db.chats[id] = []; save(); render(); }
     };
-    $('#send').onsubmit = e => {
+    
+    $('#send').onsubmit = async e => {
       e.preventDefault();
-      const text = $('#text').value.trim();
-      if (!text) return;
-      msgs.push({ me: true, text, at: Date.now() });
-      $('#text').value = '';
-      save(); draw(true);
-      
-$('#send').onsubmit = async e => {
-  e.preventDefault();
 
-  const input = $('#text');
-  const button = $('#send button');
-  const message = input.value.trim();
+      const input = $('#text');
+      const button = $('#send button');
+      const message = input.value.trim();
 
-  if (!message || button.disabled) return;
+      if (!message || button.disabled) return;
 
-  msgs.push({ me: true, text: message, at: Date.now() });
-  input.value = '';
-  button.disabled = true;
-  save();
-  draw(true);
+      msgs.push({ me: true, text: message, at: Date.now() });
+      input.value = '';
+      button.disabled = true;
+      save();
+      draw(true);
 
-  try {
-    const history = msgs.slice(-12).map(m => ({
-      role: m.me ? 'user' : 'assistant',
-      content: m.text
-    }));
+      try {
+        const history = msgs.slice(-12).map(m => ({
+          role: m.me ? 'user' : 'assistant',
+          content: m.text
+        }));
 
-    const response = await fetch(
-      'https://project-echo-xp36.onrender.com/chat',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          character: {
-            name: b.name || '',
-            description: b.description || '',
-            personality: b.personality || '',
-            background: b.background || ''
-          },
-          messages: history
-        })
+        const response = await fetch(
+          'https://project-echo-xp36.onrender.com/chat',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              character: {
+                name: b.name || '',
+                description: b.description || '',
+                personality: b.personality || '',
+                background: b.background || ''
+              },
+              messages: history
+            })
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Erro ao conversar com a IA.');
+        }
+
+        if (db.chats[id] !== msgs) return;
+
+        msgs.push({ me: false, text: data.reply, at: Date.now() });
+        save();
+
+      } catch (error) {
+        toast(error.message || 'Não foi possível conectar à IA.');
+      } finally {
+        button.disabled = false;
+
+        if (db.chats[id] === msgs && location.hash === `#chat/${id}`) {
+          draw();
+        }
       }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.error || 'Erro ao conversar com a IA.');
-    }
-
-    if (db.chats[id] !== msgs) return;
-
-    msgs.push({
-      me: false,
-      text: data.reply,
-      at: Date.now()
-    });
-
-    save();
-
-  } catch (error) {
-    toast(error.message || 'Não foi possível conectar à IA.');
-  } finally {
-    button.disabled = false;
-
-    if (db.chats[id] === msgs && location.hash === `#chat/${id}`) {
-      draw();
-    }
-  }
-};
-      
-  },
-
-  settings() {
-    const toggle = (key, title, text) => `<label class="row"><span>${title}<small>${text}</small></span><input type="checkbox" data-pref="${key}" ${db.prefs[key] ? 'checked' : ''}></label>`;
-    view.innerHTML = page('Perfil e ajustes', `<h2>Aparência</h2>
+    };
+          view.innerHTML = page('Perfil e ajustes', `<h2>Aparência</h2>
       ${toggle('amoled', 'Preto puro', 'Ideal para telas AMOLED')}
       ${toggle('big', 'Texto maior', 'Facilita a leitura')}
       <h2>Privacidade</h2>
