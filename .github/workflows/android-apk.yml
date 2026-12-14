@@ -17,12 +17,12 @@ jobs:
     steps:
       - name: Baixar projeto
         uses: actions/checkout@v4
-
+        
       - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           
       - name: Configurar Node
         uses: actions/setup-node@v4
