@@ -15,7 +15,8 @@ function save() {
   try {
     // Sem "salvar histórico", as conversas ficam só na memória desta sessão
     localStorage.setItem(KEY, JSON.stringify(db.prefs.save ? db : { ...db, chats: {} }));
-  } catch { toast('Não foi possível salvar neste aparelho'); }
+    return true;
+  } catch { toast('Sem espaço para salvar. Remova alguma foto e tente de novo.'); return false; }
 }
 let toastTimer;
 function toast(t) {
@@ -32,6 +33,62 @@ function applyPrefs() {
 const go = hash => location.hash = hash;
 const page = (title, body) => `<header class="top"><h1>${title}</h1></header><div class="scroll">${body}</div>`;
 const empty = (title, text, btn = true) => `<div class="empty"><b>${title}</b>${text}${btn ? '<br><button class="btn" data-go="editor">Criar personagem</button>' : ''}</div>`;
+
+// Editor de recorte: arraste para escolher a área, pinça ou barra para o zoom
+function cropPhoto(file, width, height, title, done) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onerror = () => { URL.revokeObjectURL(url); toast('Imagem inválida'); };
+  img.onload = () => {
+    view.insertAdjacentHTML('beforeend', `<dialog class="crop" aria-label="${title}">
+      <h2>${title}</h2><p>Arraste a foto e ajuste o zoom</p>
+      <canvas width="${width}" height="${height}" tabindex="0" aria-label="Área do recorte, use as setas para mover"></canvas>
+      <label>Zoom<input type="range" min="1" max="4" step="0.01" value="1"></label>
+      <div><button type="button" class="btn alt" value="no">Cancelar</button><button type="button" class="btn" value="ok">Usar foto</button></div></dialog>`);
+    const box = view.querySelector('dialog.crop'), c = box.querySelector('canvas'), zoom = box.querySelector('input');
+    const ctx = c.getContext('2d'), base = Math.max(width / img.width, height / img.height);
+    let x = img.width / 2, y = img.height / 2;
+    const clamp = (v, half, max) => Math.min(Math.max(v, half), max - half);
+    const draw = () => {
+      const k = base * zoom.value;
+      x = clamp(x, width / 2 / k, img.width);
+      y = clamp(y, height / 2 / k, img.height);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, width / 2 - x * k, height / 2 - y * k, img.width * k, img.height * k);
+    };
+    const move = (dx, dy) => { // dx e dy em pixels da tela
+      const k = base * zoom.value * c.getBoundingClientRect().width / width;
+      x -= dx / k; y -= dy / k; draw();
+    };
+    const fingers = new Map();
+    const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); };
+    c.onpointerdown = e => { c.setPointerCapture(e.pointerId); fingers.set(e.pointerId, e); };
+    c.onpointermove = e => {
+      const old = fingers.get(e.pointerId);
+      if (!old) return;
+      const before = fingers.size === 2 ? spread() : 0;
+      fingers.set(e.pointerId, e);
+      if (before) { zoom.value = zoom.value * spread() / before; draw(); }
+      else if (fingers.size === 1) move(e.clientX - old.clientX, e.clientY - old.clientY);
+    };
+    c.onpointerup = c.onpointercancel = e => fingers.delete(e.pointerId);
+    c.onkeydown = e => {
+      const d = { ArrowLeft: [10, 0], ArrowRight: [-10, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] }[e.key];
+      if (d) { e.preventDefault(); move(...d); }
+    };
+    zoom.oninput = draw;
+    box.onclose = () => { URL.revokeObjectURL(url); box.remove(); };
+    box.onclick = e => {
+      const action = e.target.value;
+      if (e.target.tagName !== 'BUTTON') return;
+      if (action === 'ok') done(c.toDataURL('image/jpeg', .8));
+      box.close();
+    };
+    draw();
+    box.showModal();
+  };
+  img.src = url;
+}
 
 const screens = {
   home() {
@@ -60,10 +117,12 @@ const screens = {
 
   editor(id) {
     const b = bot(id) || {};
-    let picture = b.avatar || '';
+    let picture = b.avatar || '', wallpaper = b.bg || '';
     const area = (name, label, hint, rows = 3) => `<label class="field">${label}<textarea name="${name}" rows="${rows}" maxlength="2000" placeholder="${hint}">${esc(b[name])}</textarea></label>`;
     view.innerHTML = page(b.id ? 'Editar personagem' : 'Novo personagem', `<form id="form">
       <label class="pick"><span id="pic">${avatar(b)}</span>Escolher avatar<input type="file" accept="image/*" id="file"></label>
+      <div class="wall"><label class="btn alt"><span>Escolher fundo da conversa</span><input type="file" accept="image/*" id="bgfile"></label>
+        <div id="bgpic"></div><button type="button" id="nobg">Remover fundo</button></div>
       <label class="field">Nome<input name="name" required maxlength="40" value="${esc(b.name)}"></label>
       ${area('description', 'Descrição', 'Quem é, em poucas palavras', 2)}
       ${area('personality', 'Personalidade', 'Calmo, sarcástico, protetor…')}
@@ -71,29 +130,33 @@ const screens = {
       ${area('greeting', 'Saudação inicial', 'A primeira mensagem da conversa')}
       <button class="btn full">${b.id ? 'Salvar alterações' : 'Criar personagem'}</button>
       ${b.id ? '<button type="button" class="btn alt full" id="del">Excluir personagem</button>' : ''}</form>`);
-    $('#file').onchange = e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const img = new Image();
-      img.onload = () => { // reduz a imagem para caber no armazenamento
-        const c = document.createElement('canvas'), size = Math.min(img.width, img.height);
-        c.width = c.height = 320;
-        c.getContext('2d').drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 320, 320);
-        picture = c.toDataURL('image/jpeg', .8);
-        $('#pic').innerHTML = avatar({ avatar: picture });
-        URL.revokeObjectURL(img.src);
-      };
-      img.onerror = () => toast('Imagem inválida');
-      img.src = URL.createObjectURL(file);
+    const showWall = () => {
+      $('#bgpic').style.backgroundImage = wallpaper ? `url('${wallpaper}')` : '';
+      $('#bgpic').hidden = $('#nobg').hidden = !wallpaper;
     };
+    const pick = (input, width, height, title, done) => {
+      $(input).onchange = e => {
+        const file = e.target.files[0];
+        e.target.value = ''; // permite escolher a mesma foto de novo
+        if (file) cropPhoto(file, width, height, title, done);
+      };
+    };
+    pick('#file', 320, 320, 'Foto do ícone', data => {
+      picture = data;
+      $('#pic').innerHTML = avatar({ avatar: picture });
+    });
+    // o recorte do fundo segue o formato da tela da conversa
+    const ratio = Math.min(Math.max((innerHeight - 140) / Math.min(innerWidth, 720), .7), 2.2);
+    pick('#bgfile', 720, Math.round(720 * ratio), 'Fundo da conversa', data => { wallpaper = data; showWall(); });
+    $('#nobg').onclick = () => { wallpaper = ''; showWall(); };
+    showWall();
     $('#form').onsubmit = e => {
       e.preventDefault();
       const data = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, v.trim()]));
       if (!data.name) return toast('Dê um nome ao personagem');
-      const saved = { ...data, id: b.id || Date.now().toString(36), avatar: picture };
+      const saved = { ...data, id: b.id || Date.now().toString(36), avatar: picture, bg: wallpaper };
       if (b.id) Object.assign(b, saved); else db.bots.unshift(saved);
-      save();
-      toast(b.id ? 'Alterações salvas' : 'Personagem criado');
+      if (save()) toast(b.id ? 'Alterações salvas' : 'Personagem criado');
       go(b.id ? `chat/${b.id}` : 'home');
     };
     if (b.id) $('#del').onclick = () => {
@@ -117,6 +180,10 @@ const screens = {
       <div class="scroll" id="log" aria-live="polite"></div>
       <form class="composer" id="send"><textarea id="text" placeholder="Enviar mensagem…" aria-label="Mensagem" maxlength="4000"></textarea>
       <button aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6z"/></svg></button></form>`;
+    if (b.bg) {
+      $('#log').classList.add('wallpaper');
+      $('#log').style.backgroundImage = `linear-gradient(#0006, #0006), url('${b.bg}')`;
+    }
     const draw = typing => {
       const log = $('#log');
       log.innerHTML = [...msgs, ...(typing ? [{ text: 'digitando…' }] : [])]
@@ -179,3 +246,4 @@ document.addEventListener('click', e => {
 addEventListener('hashchange', render);
 applyPrefs();
 render();
+    
