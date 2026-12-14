@@ -56,7 +56,7 @@ function cropPhoto(file, width, height, title, done) {
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, width / 2 - x * k, height / 2 - y * k, img.width * k, img.height * k);
     };
-    const move = (dx, dy) => { // dx e dy em pixels da tela
+    const move = (dx, dy) => {
       const k = base * zoom.value * c.getBoundingClientRect().width / width;
       x -= dx / k; y -= dy / k; draw();
     };
@@ -137,7 +137,7 @@ const screens = {
     const pick = (input, width, height, title, done) => {
       $(input).onchange = e => {
         const file = e.target.files[0];
-        e.target.value = ''; // permite escolher a mesma foto de novo
+        e.target.value = '';
         if (file) cropPhoto(file, width, height, title, done);
       };
     };
@@ -145,7 +145,6 @@ const screens = {
       picture = data;
       $('#pic').innerHTML = avatar({ avatar: picture });
     });
-    // o recorte do fundo segue o formato da tela da conversa
     const ratio = Math.min(Math.max((innerHeight - 140) / Math.min(innerWidth, 720), .7), 2.2);
     pick('#bgfile', 720, Math.round(720 * ratio), 'Fundo da conversa', data => { wallpaper = data; showWall(); });
     $('#nobg').onclick = () => { wallpaper = ''; showWall(); };
@@ -171,7 +170,11 @@ const screens = {
     const b = bot(id);
     if (!b) return go('home');
     const msgs = db.chats[id] ||= [];
-    if (!msgs.length && b.greeting) { msgs.push({ me: false, text: b.greeting, at: Date.now() }); save(); }
+    if (!msgs.length && b.greeting) {
+      msgs.push({ me: false, text: b.greeting, at: Date.now() });
+      save();
+    }
+
     view.innerHTML = `<header class="top">
       <button class="icon" data-go="home" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       ${avatar(b)}<h1>${esc(b.name)}</h1>
@@ -180,21 +183,29 @@ const screens = {
       <div class="scroll" id="log" aria-live="polite"></div>
       <form class="composer" id="send"><textarea id="text" placeholder="Enviar mensagem…" aria-label="Mensagem" maxlength="4000"></textarea>
       <button aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6z"/></svg></button></form>`;
+
     if (b.bg) {
       $('#log').classList.add('wallpaper');
       $('#log').style.backgroundImage = `linear-gradient(#0006, #0006), url('${b.bg}')`;
     }
+
     const draw = typing => {
       const log = $('#log');
       log.innerHTML = [...msgs, ...(typing ? [{ text: 'digitando…' }] : [])]
         .map(m => `<div class="msg ${m.me ? 'me' : ''}">${m.me ? '' : avatar(b)}<p>${esc(m.text)}</p></div>`).join('');
       log.scrollTop = log.scrollHeight;
     };
+
     draw();
+
     $('#reset').onclick = () => {
-      if (confirm('Reiniciar esta conversa?')) { db.chats[id] = []; save(); render(); }
+      if (confirm('Reiniciar esta conversa?')) {
+        db.chats[id] = [];
+        save();
+        render();
+      }
     };
-    
+
     $('#send').onsubmit = async e => {
       e.preventDefault();
 
@@ -216,45 +227,46 @@ const screens = {
           content: m.text
         }));
 
-        const response = await fetch(
-          'https://project-echo-xp36.onrender.com/chat',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              character: {
-                name: b.name || '',
-                description: b.description || '',
-                personality: b.personality || '',
-                background: b.background || ''
-              },
-              messages: history
-            })
-          }
-        );
+        const response = await fetch('https://project-echo-xp36.onrender.com/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            character: {
+              name: b.name || '',
+              description: b.description || '',
+              personality: b.personality || '',
+              background: b.background || ''
+            },
+            messages: history
+          })
+        });
 
         const data = await response.json();
 
         if (!response.ok) {
           throw new Error(data.error || 'Erro ao conversar com a IA.');
         }
-
+        if (typeof data.reply !== 'string' || !data.reply.trim()) {
+          throw new Error('A IA retornou uma resposta vazia.');
+        }
         if (db.chats[id] !== msgs) return;
 
-        msgs.push({ me: false, text: data.reply, at: Date.now() });
+        msgs.push({ me: false, text: data.reply.trim(), at: Date.now() });
         save();
 
       } catch (error) {
+        // A mensagem do usuário permanece no histórico para que possa tentar novamente.
         toast(error.message || 'Não foi possível conectar à IA.');
       } finally {
         button.disabled = false;
-
-        if (db.chats[id] === msgs && location.hash === `#chat/${id}`) {
-          draw();
-        }
+        if (db.chats[id] === msgs && location.hash === `#chat/${id}`) draw();
       }
     };
-          view.innerHTML = page('Perfil e ajustes', `<h2>Aparência</h2>
+  },
+
+  settings() {
+    const toggle = (key, title, text) => `<label class="row"><span>${title}<small>${text}</small></span><input type="checkbox" data-pref="${key}" ${db.prefs[key] ? 'checked' : ''}></label>`;
+    view.innerHTML = page('Perfil e ajustes', `<h2>Aparência</h2>
       ${toggle('amoled', 'Preto puro', 'Ideal para telas AMOLED')}
       ${toggle('big', 'Texto maior', 'Facilita a leitura')}
       <h2>Privacidade</h2>
@@ -263,10 +275,15 @@ const screens = {
       <button class="btn alt full" id="wipe">Apagar todas as conversas</button>`);
     view.querySelectorAll('[data-pref]').forEach(i => i.onchange = () => {
       db.prefs[i.dataset.pref] = i.checked;
-      applyPrefs(); save();
+      applyPrefs();
+      save();
     });
     $('#wipe').onclick = () => {
-      if (confirm('Apagar todas as conversas?')) { db.chats = {}; save(); toast('Conversas apagadas'); }
+      if (confirm('Apagar todas as conversas?')) {
+        db.chats = {};
+        save();
+        toast('Conversas apagadas');
+      }
     };
   }
 };
@@ -286,4 +303,4 @@ document.addEventListener('click', e => {
 addEventListener('hashchange', render);
 applyPrefs();
 render();
-    
+                    
