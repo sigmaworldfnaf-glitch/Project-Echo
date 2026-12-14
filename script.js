@@ -1,0 +1,181 @@
+const KEY = 'carmim';
+const defaults = { bots: [], chats: {}, prefs: { amoled: false, big: false, save: true, preview: true } };
+let db = structuredClone(defaults);
+try { db = { ...db, ...JSON.parse(localStorage.getItem(KEY)) }; } catch {}
+
+const $ = s => document.querySelector(s);
+const view = $('#view'), nav = $('#nav');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const bot = id => db.bots.find(b => b.id === id);
+const avatar = b => b.avatar
+  ? `<span class="avatar" style="background-image:url('${esc(b.avatar)}')"></span>`
+  : `<span class="avatar">${esc((b.name || '?')[0].toUpperCase())}</span>`;
+
+function save() {
+  try {
+    // Sem "salvar histórico", as conversas ficam só na memória desta sessão
+    localStorage.setItem(KEY, JSON.stringify(db.prefs.save ? db : { ...db, chats: {} }));
+  } catch { toast('Não foi possível salvar neste aparelho'); }
+}
+let toastTimer;
+function toast(t) {
+  $('#toast').textContent = t;
+  $('#toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 2200);
+}
+function applyPrefs() {
+  const r = document.documentElement;
+  r.dataset.amoled = db.prefs.amoled;
+  r.style.setProperty('--size', db.prefs.big ? '18px' : '16px');
+}
+const go = hash => location.hash = hash;
+const page = (title, body) => `<header class="top"><h1>${title}</h1></header><div class="scroll">${body}</div>`;
+const empty = (title, text, btn = true) => `<div class="empty"><b>${title}</b>${text}${btn ? '<br><button class="btn" data-go="editor">Criar personagem</button>' : ''}</div>`;
+
+const screens = {
+  home() {
+    view.innerHTML = `<header class="top"><label class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/></svg>
+      <input id="q" type="search" placeholder="Buscar personagens" aria-label="Buscar personagens"></label></header>
+      <div class="scroll" id="list"></div>`;
+    const list = () => {
+      const q = $('#q').value.trim().toLowerCase();
+      const found = db.bots.filter(b => `${b.name} ${b.description}`.toLowerCase().includes(q));
+      $('#list').innerHTML = found.length
+        ? `<div class="grid">${found.map(b => `<button class="card" data-go="chat/${b.id}">${avatar(b)}<span><b>${esc(b.name)}</b><small>${esc(b.description)}</small></span></button>`).join('')}</div>`
+        : db.bots.length ? empty('Nada encontrado', 'Tente outro nome.', false)
+        : empty('Nenhum personagem ainda', 'Crie o primeiro para começar a conversar.');
+    };
+    $('#q').oninput = list;
+    list();
+  },
+
+  history() {
+    const items = db.bots.filter(b => db.chats[b.id]?.length)
+      .sort((a, b) => db.chats[b.id].at(-1).at - db.chats[a.id].at(-1).at);
+    view.innerHTML = page('Conversas', items.map(b => `<button class="row" data-go="chat/${b.id}">${avatar(b)}<span><b>${esc(b.name)}</b><small>${db.prefs.preview ? esc(db.chats[b.id].at(-1).text) : 'Prévia oculta'}</small></span></button>`).join('')
+      || empty('Sem conversas', 'Elas aparecem aqui depois que você abrir um personagem.', false));
+  },
+
+  editor(id) {
+    const b = bot(id) || {};
+    let picture = b.avatar || '';
+    const area = (name, label, hint, rows = 3) => `<label class="field">${label}<textarea name="${name}" rows="${rows}" maxlength="2000" placeholder="${hint}">${esc(b[name])}</textarea></label>`;
+    view.innerHTML = page(b.id ? 'Editar personagem' : 'Novo personagem', `<form id="form">
+      <label class="pick"><span id="pic">${avatar(b)}</span>Escolher avatar<input type="file" accept="image/*" id="file"></label>
+      <label class="field">Nome<input name="name" required maxlength="40" value="${esc(b.name)}"></label>
+      ${area('description', 'Descrição', 'Quem é, em poucas palavras', 2)}
+      ${area('personality', 'Personalidade', 'Calmo, sarcástico, protetor…')}
+      ${area('background', 'Background', 'História, mundo e relações', 4)}
+      ${area('greeting', 'Saudação inicial', 'A primeira mensagem da conversa')}
+      <button class="btn full">${b.id ? 'Salvar alterações' : 'Criar personagem'}</button>
+      ${b.id ? '<button type="button" class="btn alt full" id="del">Excluir personagem</button>' : ''}</form>`);
+    $('#file').onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => { // reduz a imagem para caber no armazenamento
+        const c = document.createElement('canvas'), size = Math.min(img.width, img.height);
+        c.width = c.height = 320;
+        c.getContext('2d').drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 320, 320);
+        picture = c.toDataURL('image/jpeg', .8);
+        $('#pic').innerHTML = avatar({ avatar: picture });
+        URL.revokeObjectURL(img.src);
+      };
+      img.onerror = () => toast('Imagem inválida');
+      img.src = URL.createObjectURL(file);
+    };
+    $('#form').onsubmit = e => {
+      e.preventDefault();
+      const data = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, v.trim()]));
+      if (!data.name) return toast('Dê um nome ao personagem');
+      const saved = { ...data, id: b.id || Date.now().toString(36), avatar: picture };
+      if (b.id) Object.assign(b, saved); else db.bots.unshift(saved);
+      save();
+      toast(b.id ? 'Alterações salvas' : 'Personagem criado');
+      go(b.id ? `chat/${b.id}` : 'home');
+    };
+    if (b.id) $('#del').onclick = () => {
+      if (!confirm(`Excluir ${b.name} e a conversa?`)) return;
+      db.bots = db.bots.filter(x => x.id !== b.id);
+      delete db.chats[b.id];
+      save(); go('home');
+    };
+  },
+
+  chat(id) {
+    const b = bot(id);
+    if (!b) return go('home');
+    const msgs = db.chats[id] ||= [];
+    if (!msgs.length && b.greeting) { msgs.push({ me: false, text: b.greeting, at: Date.now() }); save(); }
+    view.innerHTML = `<header class="top">
+      <button class="icon" data-go="home" aria-label="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      ${avatar(b)}<h1>${esc(b.name)}</h1>
+      <button class="icon" id="reset" aria-label="Reiniciar conversa"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 108-8H5m3-3L5 4l3 3"/></svg></button>
+      <button class="icon" data-go="editor/${b.id}" aria-label="Editar personagem"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg></button></header>
+      <div class="scroll" id="log" aria-live="polite"></div>
+      <form class="composer" id="send"><textarea id="text" placeholder="Enviar mensagem…" aria-label="Mensagem" maxlength="4000"></textarea>
+      <button aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6z"/></svg></button></form>`;
+    const draw = typing => {
+      const log = $('#log');
+      log.innerHTML = [...msgs, ...(typing ? [{ text: 'digitando…' }] : [])]
+        .map(m => `<div class="msg ${m.me ? 'me' : ''}">${m.me ? '' : avatar(b)}<p>${esc(m.text)}</p></div>`).join('');
+      log.scrollTop = log.scrollHeight;
+    };
+    draw();
+    $('#reset').onclick = () => {
+      if (confirm('Reiniciar esta conversa?')) { db.chats[id] = []; save(); render(); }
+    };
+    $('#send').onsubmit = e => {
+      e.preventDefault();
+      const text = $('#text').value.trim();
+      if (!text) return;
+      msgs.push({ me: true, text, at: Date.now() });
+      $('#text').value = '';
+      save(); draw(true);
+      // Resposta fictícia: troque este bloco pela chamada ao seu backend no futuro
+      setTimeout(() => {
+        if (db.chats[id] !== msgs) return; // conversa apagada ou reiniciada
+        const fake = ['Me conta mais sobre isso.', 'Interessante… e o que aconteceu depois?', '*inclina a cabeça* Continue, estou ouvindo.'];
+        msgs.push({ me: false, text: fake[msgs.length % fake.length], at: Date.now() });
+        save();
+        if (location.hash === `#chat/${id}`) draw();
+      }, 900);
+    };
+  },
+
+  settings() {
+    const toggle = (key, title, text) => `<label class="row"><span>${title}<small>${text}</small></span><input type="checkbox" data-pref="${key}" ${db.prefs[key] ? 'checked' : ''}></label>`;
+    view.innerHTML = page('Perfil e ajustes', `<h2>Aparência</h2>
+      ${toggle('amoled', 'Preto puro', 'Ideal para telas AMOLED')}
+      ${toggle('big', 'Texto maior', 'Facilita a leitura')}
+      <h2>Privacidade</h2>
+      ${toggle('save', 'Salvar histórico', 'Desligado, as conversas somem ao fechar')}
+      ${toggle('preview', 'Mostrar prévias', 'Última mensagem na lista de conversas')}
+      <button class="btn alt full" id="wipe">Apagar todas as conversas</button>`);
+    view.querySelectorAll('[data-pref]').forEach(i => i.onchange = () => {
+      db.prefs[i.dataset.pref] = i.checked;
+      applyPrefs(); save();
+    });
+    $('#wipe').onclick = () => {
+      if (confirm('Apagar todas as conversas?')) { db.chats = {}; save(); toast('Conversas apagadas'); }
+    };
+  }
+};
+
+function render() {
+  const [name, id] = location.hash.slice(1).split('/');
+  const screen = screens[name] ? name : 'home';
+  nav.hidden = screen === 'chat';
+  nav.style.display = nav.hidden ? 'none' : '';
+  nav.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.go === screen));
+  screens[screen](id);
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-go]');
+  if (el) go(el.dataset.go);
+});
+addEventListener('hashchange', render);
+applyPrefs();
+render();
